@@ -89,3 +89,27 @@ def test_network_error_raises_instead_of_returning_empty():
     session = FakeSession([aiohttp.ClientError("boom")] * sync_vulns.OSV_MAX_ATTEMPTS)
     with pytest.raises(OsvQueryError, match="boom"):
         run(session)
+
+
+@pytest.mark.parametrize("status", [400, 404])
+def test_permanent_4xx_is_not_retried(status, no_sleep):
+    session = FakeSession([FakeResponse(status)])
+    with pytest.raises(OsvQueryError, match=f"OSV returned {status}"):
+        run(session)
+    assert session.calls == 1
+    assert no_sleep == []
+
+
+def test_timeout_is_retried_then_succeeds(no_sleep):
+    session = FakeSession([TimeoutError(), FakeResponse(200, {"vulns": []})])
+    assert run(session) == []
+    assert session.calls == 2
+    assert no_sleep == [1]
+
+
+def test_persistent_timeout_raises_instead_of_returning_empty():
+    session = FakeSession([TimeoutError()] * sync_vulns.OSV_MAX_ATTEMPTS)
+    with pytest.raises(OsvQueryError, match="TimeoutError"):
+        run(session)
+    assert session.calls == sync_vulns.OSV_MAX_ATTEMPTS
+
