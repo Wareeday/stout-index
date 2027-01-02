@@ -48,6 +48,10 @@ OSV_RETRYABLE_STATUSES = {429, 500, 502, 503, 504}
 class OsvQueryError(RuntimeError):
     """An OSV query failed after retries; never publish it as no vulnerabilities."""
 
+
+class _RetryableOsvError(OsvQueryError):
+    """A failure worth retrying, unlike a permanent 4xx."""
+
 # Default ecosystem mappings for common formulas
 # Maps formula name -> (ecosystem, package_name)
 DEFAULT_MAPPINGS = {
@@ -143,16 +147,20 @@ async def query_osv(
                                 delay = min(float(retry_after), 60.0)
                             except ValueError:
                                 pass
-                        raise OsvQueryError(f"OSV returned {response.status}")
+                        raise _RetryableOsvError(f"OSV returned {response.status}")
                     if response.status >= 400:
-                        raise OsvQueryError(f"OSV returned {response.status}")
+                        # A permanent 4xx (other than 429 above) will not succeed on retry.
+                        raise OsvQueryError(
+                            f"OSV query failed for {ecosystem}/{package}: "
+                            f"OSV returned {response.status}"
+                        )
                     data = await response.json()
                     return data.get("vulns", [])
-        except (aiohttp.ClientError, OsvQueryError) as e:
+        except (aiohttp.ClientError, TimeoutError, _RetryableOsvError) as e:
             if attempt == OSV_MAX_ATTEMPTS:
-                raise OsvQueryError(f"OSV query failed for {ecosystem}/{package}: {e}") from e
+                raise OsvQueryError(f"OSV query failed for {ecosystem}/{package}: {e or type(e).__name__}") from e
             log.warning(f"OSV query failed for {ecosystem}/{package} "
-                        f"(attempt {attempt}/{OSV_MAX_ATTEMPTS}), retrying in {delay}s: {e}")
+                        f"(attempt {attempt}/{OSV_MAX_ATTEMPTS}), retrying in {delay}s: {e or type(e).__name__}")
             await asyncio.sleep(delay)
     raise AssertionError("unreachable")
 
