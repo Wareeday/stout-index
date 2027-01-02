@@ -138,29 +138,28 @@ async def query_osv(
     for attempt in range(1, OSV_MAX_ATTEMPTS + 1):
         delay = 2 ** (attempt - 1)
         try:
-            async with semaphore:
-                async with session.post(OSV_API, json=payload) as response:
-                    if response.status in OSV_RETRYABLE_STATUSES:
-                        retry_after = response.headers.get("Retry-After")
-                        if retry_after:
-                            try:
-                                delay = min(float(retry_after), 60.0)
-                            except ValueError:
-                                pass
-                        raise _RetryableOsvError(f"OSV returned {response.status}")
-                    if response.status >= 400:
-                        # A permanent 4xx (other than 429 above) will not succeed on retry.
-                        raise OsvQueryError(
-                            f"OSV query failed for {ecosystem}/{package}: "
-                            f"OSV returned {response.status}"
-                        )
-                    data = await response.json()
-                    return data.get("vulns", [])
+            async with semaphore, session.post(OSV_API, json=payload) as response:
+                if response.status in OSV_RETRYABLE_STATUSES:
+                    retry_after = response.headers.get("Retry-After")
+                    if retry_after:
+                        try:
+                            delay = min(float(retry_after), 60.0)
+                        except ValueError:
+                            pass
+                    raise _RetryableOsvError(f"OSV returned {response.status}")
+                if response.status >= 400:
+                    # A permanent 4xx (other than 429 above) will not succeed on retry.
+                    raise OsvQueryError(
+                        f"OSV query failed for {ecosystem}/{package}: "
+                        f"OSV returned {response.status}"
+                    )
+                data = await response.json()
+                return data.get("vulns", [])
         except (aiohttp.ClientError, TimeoutError, _RetryableOsvError) as e:
             if attempt == OSV_MAX_ATTEMPTS:
-                raise OsvQueryError(f"OSV query failed for {ecosystem}/{package}: {e or type(e).__name__}") from e
+                raise OsvQueryError(f"OSV query failed for {ecosystem}/{package}: {str(e) or type(e).__name__}") from e
             log.warning(f"OSV query failed for {ecosystem}/{package} "
-                        f"(attempt {attempt}/{OSV_MAX_ATTEMPTS}), retrying in {delay}s: {e or type(e).__name__}")
+                        f"(attempt {attempt}/{OSV_MAX_ATTEMPTS}), retrying in {delay}s: {str(e) or type(e).__name__}")
             await asyncio.sleep(delay)
     raise AssertionError("unreachable")
 
